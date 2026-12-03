@@ -346,9 +346,27 @@ class ZerodhaTicker:
             # indices don't carry traded volume) rather than folded into the
             # symbol loop below, so a bug here cannot affect the existing
             # 200+-symbol F&O tick pipeline.
+            #
+            # Fixed 2026-12-03 (live incident: zero live ticks for "NIFTY"
+            # since the 2026-11-11 index-trading feature launched, 3+ weeks
+            # stuck on ltp_source="zerodha_historical"): that comment's own
+            # premise broke the moment "NIFTY" became a tradeable candidate
+            # symbol -- resolve_index_trading_tokens() deliberately reuses
+            # the SAME "NIFTY 50" instrument_token this regime subscription
+            # already resolves (see its own docstring), so self._nifty_token
+            # and self._token_symbol[token]=="NIFTY" collide on the exact
+            # same token. The unconditional `continue` here used to divert
+            # every one of that token's ticks into ONLY the regime-only key
+            # (market:nifty_tick), never reaching the normal per-symbol
+            # tick:NIFTY update below -- so _process_signal() skipped NIFTY
+            # on literally every cycle, unconditionally, regardless of
+            # whatever the real EMA crossover was doing. No `continue` now:
+            # falls through to the normal symbol lookup, which still
+            # correctly no-ops (via `if not symbol: continue` just below)
+            # for the regime-only case where NIFTY 50's token ISN'T also a
+            # tradeable symbol.
             if self._nifty_token is not None and token == self._nifty_token:
                 self._handle_nifty_tick(tick)
-                continue
             symbol = self._token_symbol.get(token)
             if not symbol:
                 continue

@@ -952,3 +952,43 @@ reason, just never applied to this file. Fixed alongside this change (same sessi
 worth a separate deploy for a test-only fix) by adding the same clock-pinning autouse
 fixture. Full suite: 1211 passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 2 warnings
 (pre-existing/environmental), 0 failed.
+
+## 45. The real bug behind "zero NIFTY trades ever" — a token collision silently killed its live tick feed for 3+ weeks
+
+User explicitly pushed back on the earlier "indices just haven't had a qualifying
+crossover yet" answer and asked for a real investigation, not the gate explanation again.
+Checked `tick:NIFTY`/`tick:BANKNIFTY` directly: **BANKNIFTY is genuinely healthy**
+(`ltp_source=zerodha_realtime`, a fresh `_ws_last_tick_at`) — its lack of a signal really
+is just "no qualifying crossover yet," same conclusion as before. **NIFTY is not** —
+`ltp_source=zerodha_historical`, `_ws_last_tick_at=None`. It has never received a single
+real-time WebSocket tick since the index-trading feature launched on 2026-11-11 — over 3
+weeks. `_process_signal()` unconditionally skips any symbol stuck on
+`ltp_source=="zerodha_historical"` (see that exact guard in its own code), so NIFTY has
+been silently excluded from every single signal cycle this whole time, regardless of
+whatever its real EMA20/50 was actually doing.
+
+**Root cause**: `resolve_index_trading_tokens()` (2026-11-11) deliberately reuses the exact
+same "NIFTY 50" instrument_token the global-regime NIFTY subscription (2026-09-15,
+`resolve_nifty_token()`) already resolves — by design, documented in its own docstring, to
+avoid a second API call. That means `self._nifty_token` (regime) and
+`self._token_symbol[token]` (the normal per-symbol tradeable pipeline, now including
+"NIFTY" as of 2026-11-11) collide on the identical token value. `ZerodhaTicker._on_ticks()`
+checked `token == self._nifty_token` FIRST and unconditionally `continue`d after handling
+it — a `continue` written back on 2026-09-15 on the explicit, then-true assumption ("the
+NIFTY 50 index isn't an F&O underlying, so it's never in self._token_symbol") that the
+2026-11-11 feature silently broke without anyone updating this one site. Every real-time
+tick for that token has been diverted into ONLY the regime-only `market:nifty_tick` key
+ever since, never reaching `tick:NIFTY`.
+
+**Fix**: removed the `continue`. A tick for the NIFTY-50 token now updates the regime-only
+key AND falls through to the normal per-symbol lookup/update — which still correctly
+no-ops (via the existing `if not symbol: continue` immediately below) for the case where
+that token ISN'T also a tradeable symbol, so the original 2026-09-15 behavior is unchanged
+wherever the collision doesn't exist.
+
+**Tests touched**: new `test_on_ticks_also_updates_the_tradeable_symbol_when_nifty_token_overlaps`
+in `test_zerodha_ticker.py` (the overlap case — both keys must update) alongside the
+existing `test_on_ticks_routes_nifty_token_to_its_own_key_not_the_symbol_loop` (the
+non-overlap case — unchanged, re-verified still passes byte-for-byte). Full suite: 1212
+passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 1 warning
+(pre-existing/environmental), 0 failed.

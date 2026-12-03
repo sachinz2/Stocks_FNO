@@ -342,6 +342,39 @@ def test_on_ticks_routes_nifty_token_to_its_own_key_not_the_symbol_loop(frozen_n
     assert nifty["symbol"] == "NIFTY_50_INDEX"
 
 
+def test_on_ticks_also_updates_the_tradeable_symbol_when_nifty_token_overlaps(frozen_now, monkeypatch):
+    # Fixed 2026-12-03 (live incident): resolve_index_trading_tokens() (added
+    # 2026-11-11, index trading) deliberately reuses the SAME "NIFTY 50"
+    # instrument_token this regime subscription already resolves -- so
+    # self._token_symbol can ALSO map that exact token to "NIFTY" once index
+    # trading is wired up, unlike the test above (where it deliberately
+    # isn't). Confirmed live: tick:NIFTY sat on ltp_source="zerodha_historical"
+    # with _ws_last_tick_at=None for 3+ weeks, because the old unconditional
+    # `continue` right after _handle_nifty_tick() never let this tick reach
+    # the normal per-symbol update below. Both paths must now run.
+    monkeypatch.setattr("src.core.utils.is_market_open", lambda: True)
+    t = _bare_ticker()
+    t._redis = _FakeSyncRedis()
+    t._token_symbol = {256265: "NIFTY"}  # the overlap case
+    t._nifty_token = 256265
+
+    t._on_ticks(None, [{"instrument_token": 256265, "last_price": 24800.5}])
+
+    # Regime-only key still gets written (unaffected).
+    nifty_regime = json.loads(t._redis.store["market:nifty_tick"])
+    assert nifty_regime["close"] == 24800.5
+    # The tradeable symbol's own key must ALSO be updated now.
+    assert "tick:NIFTY" in t._redis.store, (
+        "the tradeable 'NIFTY' symbol must receive this tick too -- "
+        "a token overlap with the regime subscription must not silently "
+        "starve the normal per-symbol pipeline"
+    )
+    nifty_symbol = json.loads(t._redis.store["tick:NIFTY"])
+    assert nifty_symbol["close"] == 24800.5
+    assert nifty_symbol["ltp_source"] == "zerodha_realtime"
+    assert nifty_symbol.get("_ws_last_tick_at") is not None
+
+
 def test_nifty_tick_accumulates_real_bars_not_a_single_blob(frozen_now, monkeypatch):
     # The exact defect already proven in this codebase for per-stock data
     # (see ltp_poller.py's module docstring) -- a single "today" blob bar is
