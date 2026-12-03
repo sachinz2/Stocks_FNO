@@ -137,9 +137,14 @@ def test_reversal_pending_state_is_cleared_when_position_exits_via_hard_stop():
     re-entering the exact same contract string only needed ONE more
     qualifying bar instead of two, silently halving the 2026-08-27 fix's
     confirmation window."""
-    strat = _ema()
+    # 2026-12-03: ema_reversal_confirm_bars default lowered 2 -> 1 (see
+    # ema_crossover.py's matching comment) -- this test is specifically
+    # about a PARTIAL (not-yet-complete) confirmation count surviving an
+    # unrelated exit, which only exists when confirm_bars > 1, so the
+    # override is kept explicit here rather than relying on the new default.
+    strat = _ema(ema_reversal_confirm_bars=2)
     contract = "X26SEP100CE"
-    # Bar0: qualifying reversal gap, but confirm_bars=2 by default -- only 1 of 2, HOLD.
+    # Bar0: qualifying reversal gap, but confirm_bars=2 here -- only 1 of 2, HOLD.
     r1 = strat.manage_position(_pos(99.0, 100.0, is_call=True, contract=contract, bar_key="live:t0"), 39.0)
     assert r1 == "HOLD"
     assert strat._reversal_pending_count.get(contract) == 1
@@ -152,7 +157,7 @@ def test_reversal_pending_state_is_cleared_when_position_exits_via_hard_stop():
 
 
 def test_reversal_pending_state_is_cleared_when_position_exits_via_target():
-    strat = _ema()
+    strat = _ema(ema_reversal_confirm_bars=2)
     contract = "X26SEP100CE"
     strat.manage_position(_pos(99.0, 100.0, is_call=True, contract=contract, bar_key="live:t0"), 39.0)
     assert strat._reversal_pending_count.get(contract) == 1
@@ -168,7 +173,7 @@ def test_reversal_pending_state_is_cleared_on_pause():
     regime- or performance-triggered pause shouldn't let confirmation
     progress from before the pause count toward a reversal detected after
     it resumes."""
-    strat = _ema()
+    strat = _ema(ema_reversal_confirm_bars=2)
     contract = "X26SEP100CE"
     strat.manage_position(_pos(99.0, 100.0, is_call=True, contract=contract, bar_key="live:t0"), 39.0)
     assert strat._reversal_pending_count.get(contract) == 1
@@ -178,9 +183,9 @@ def test_reversal_pending_state_is_cleared_on_pause():
 
 
 def test_reversal_confirmation_still_completes_normally_across_two_bars():
-    """Guard against over-fixing -- the normal 2-bar reversal exit path
-    (unrelated to any other exit firing first) must still work."""
-    strat = _ema()
+    """Guard against over-fixing -- the 2-bar reversal exit path (unrelated
+    to any other exit firing first) must still work when configured."""
+    strat = _ema(ema_reversal_confirm_bars=2)
     contract = "X26SEP100CE"
     r1 = strat.manage_position(_pos(99.0, 100.0, is_call=True, contract=contract, bar_key="live:t0"), 39.0)
     assert r1 == "HOLD"

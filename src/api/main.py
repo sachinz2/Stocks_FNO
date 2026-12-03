@@ -337,7 +337,25 @@ async def lifespan(app: FastAPI):
         # raised from 1.0 to 1.4 alongside that -- 1.0x ATR is tight enough
         # that normal intraday noise was accounting for 30% of exits too.
         "underlying_stop_atr_mult": 1.4, "underlying_target_atr_mult": 2.0,
-        "ema_reversal_min_gap_pct": 0.001, "ema_reversal_confirm_bars": 2,
+        # REVISITED 2026-12-03 (user asked to look for data-driven fixes
+        # across the struggling strategies): the 2026-08-27 fix above tried
+        # to cure "44% of exits were EMA-reversal, ALL losses" by SLOWING
+        # confirmation down (1 bar -> 2, plus the min_gap floor) on the
+        # theory that noisy, barely-separated reversals were the problem.
+        # Checked the much larger sample since then (2026-08-27 -> 2026-12-
+        # 03, 29 reversal-exit trades): still 0% win rate, -Rs106,298 net,
+        # and MFE/MAE profile shows why -- these positions average only
+        # +0.3% favorable excursion ever (never meaningfully "right") before
+        # averaging -8.9% adverse (individual trades as deep as -40% to
+        # -44%) by the time the reversal finally confirms. The 2026-08-27
+        # fix didn't cure the mechanism, it just made the SAME eventual exit
+        # arrive later -- confirm_bars=2 means the EMA has already been
+        # flipped for a full 10 minutes, well past where theta/vega alone
+        # can crater an option's premium, before this exit ever fires.
+        # Trying the opposite direction this time: confirm_bars 2 -> 1,
+        # cutting that lag roughly in half. min_gap_pct kept unchanged
+        # (0.1%) -- a single bar still can't fire on pure sub-tick noise.
+        "ema_reversal_min_gap_pct": 0.001, "ema_reversal_confirm_bars": 1,
         # Fixed 2026-08-27 (trade review, entry-side follow-up): ADX/RVOL at
         # entry don't discriminate winners from losers in the Aug 24-26
         # sample -- the gap itself was never checked. Same 0.1% floor as the

@@ -200,8 +200,15 @@ class EMACrossoverStrategy(StrategyBase):
         #     the line doesn't exit a position that's still fine a bar
         #     later. The entry side already required 2 confirming bars;
         #     the exit side required none, which was the actual asymmetry.
+        # REVISITED 2026-12-03: confirm_bars default lowered 2 -> 1 -- see
+        # the matching, fuller comment in api/main.py's explicit override
+        # for the data (29 reversal-exit trades since this was raised to 2,
+        # still 0% win rate, MAE averaging -8.9% and as deep as -40-44%
+        # individually by the time 2 bars finally confirm). Raising it
+        # didn't fix the "all losses" problem this was built to solve, it
+        # just made the same eventual exit arrive later.
         self.ema_reversal_min_gap_pct  = self.parameters.get("ema_reversal_min_gap_pct", 0.001)
-        self.ema_reversal_confirm_bars = self.parameters.get("ema_reversal_confirm_bars", 2)
+        self.ema_reversal_confirm_bars = self.parameters.get("ema_reversal_confirm_bars", 1)
         self._reversal_pending_count:   Dict[str, int] = {}
         self._reversal_pending_bar_key: Dict[str, str] = {}
 

@@ -95,15 +95,27 @@ def test_min_gap_is_configurable():
 
 
 # ── Fix 2: bar-count confirmation before a qualified reversal fires ────────
+# REVISITED 2026-12-03: default lowered 2 -> 1 (see api/main.py's matching
+# comment -- raising it to 2 on 2026-08-27 didn't cure the "all losses"
+# problem it was built to fix; a much larger subsequent sample still showed
+# 0% win rate, just with more lag/larger MAE by the time it fired). The
+# multi-bar confirmation mechanism itself is unchanged and still exercised
+# below via an explicit ema_reversal_confirm_bars=2 override.
 
-def test_qualified_reversal_does_not_fire_on_the_first_bar_with_default_confirm_bars():
-    strat = _ema()  # ema_reversal_confirm_bars defaults to 2
+def test_new_default_fires_immediately_on_a_single_qualifying_bar():
+    strat = _ema()  # ema_reversal_confirm_bars now defaults to 1
+    result = strat.manage_position(_pos(99.0, 100.0, is_call=True, bar_key="live:t0"), 39.0)
+    assert result == "EXIT"
+
+
+def test_qualified_reversal_does_not_fire_on_the_first_bar_when_confirm_bars_is_two():
+    strat = _ema(ema_reversal_confirm_bars=2)
     result = strat.manage_position(_pos(99.0, 100.0, is_call=True, bar_key="live:t0"), 39.0)
     assert result == "HOLD"
 
 
 def test_qualified_reversal_fires_once_confirmed_over_two_distinct_bars():
-    strat = _ema()
+    strat = _ema(ema_reversal_confirm_bars=2)
     contract = "X26SEP100CE"
     r1 = strat.manage_position(_pos(99.0, 100.0, is_call=True, contract=contract, bar_key="live:t0"), 39.0)
     assert r1 == "HOLD"
@@ -114,7 +126,7 @@ def test_qualified_reversal_fires_once_confirmed_over_two_distinct_bars():
 def test_same_bar_key_repeated_does_not_advance_the_confirmation_count():
     """Same convention as generate_signal()'s entry confirmation -- multiple
     engine cycles landing on the same 5-min candle must not double-count."""
-    strat = _ema()
+    strat = _ema(ema_reversal_confirm_bars=2)
     contract = "X26SEP100CE"
     strat.manage_position(_pos(99.0, 100.0, is_call=True, contract=contract, bar_key="live:t0"), 39.0)
     # Same bar_key again -- must not advance toward firing.
@@ -129,7 +141,7 @@ def test_reversal_confirmation_resets_if_the_gap_closes_back_up():
     """If the EMA gap un-reverses (or closes back under the floor) before
     confirming, the pending count must reset rather than carrying stale
     progress into a later, unrelated reversal."""
-    strat = _ema()
+    strat = _ema(ema_reversal_confirm_bars=2)
     contract = "X26SEP100CE"
     strat.manage_position(_pos(99.0, 100.0, is_call=True, contract=contract, bar_key="live:t0"), 39.0)
     # Thesis re-intact (fast back above slow) -- must clear pending progress.
@@ -149,7 +161,7 @@ def test_confirm_bars_is_configurable_to_one_for_immediate_firing():
 def test_multiple_concurrent_positions_track_reversal_state_independently():
     """ema_crossover_v1 can hold 2 concurrent positions -- confirmation
     state for one contract must not leak into another."""
-    strat = _ema()
+    strat = _ema(ema_reversal_confirm_bars=2)
     strat.manage_position(_pos(99.0, 100.0, is_call=True, contract="A26SEPCE", bar_key="live:t0"), 39.0)
     # A different contract's first qualifying bar must also just seed, not
     # inherit A's count.
@@ -383,10 +395,10 @@ def test_main_py_wires_entry_min_gap_pct():
     from src.api import main as main_module
     src = inspect.getsource(main_module)
     idx = src.index('StrategyRegistry.load_strategy("EMA_CROSSOVER"')
-    # Window widened 5000 -> 7000 (2026-10-29): the new underlying_price_
-    # ceiling/mtf_strict/require_rs comment blocks pushed this literal
-    # further into the dict.
-    block = src[idx:idx + 7000]
+    # Window widened 5000 -> 7000 (2026-10-29) -> 7600 (2026-12-03, the new
+    # ema_reversal_confirm_bars revisit comment pushed this literal further
+    # into the dict).
+    block = src[idx:idx + 7600]
     assert '"entry_min_gap_pct": 0.0005' in block
 
 
@@ -603,14 +615,14 @@ def test_main_py_wires_all_four_fixes_for_ema_crossover():
     from src.api import main as main_module
     src = inspect.getsource(main_module)
     idx = src.index('StrategyRegistry.load_strategy("EMA_CROSSOVER"')
-    # Window widened 4000 -> 6500 (2026-10-29): the new underlying_price_
-    # ceiling/mtf_strict/require_rs comment blocks pushed these literals
-    # further into the dict.
-    block = src[idx:idx + 6500]
+    # Window widened 4000 -> 6500 (2026-10-29) -> 6900 (2026-12-03, the new
+    # ema_reversal_confirm_bars revisit comment pushed these literals
+    # further into the dict).
+    block = src[idx:idx + 6900]
     assert '"adx_entry_threshold": 20' in block
     assert '"underlying_stop_atr_mult": 1.4' in block
     assert '"ema_reversal_min_gap_pct": 0.001' in block
-    assert '"ema_reversal_confirm_bars": 2' in block
+    assert '"ema_reversal_confirm_bars": 1' in block
 
 
 def test_engine_passes_contract_and_bar_key_into_manage_position():

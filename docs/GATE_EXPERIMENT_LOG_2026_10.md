@@ -1030,3 +1030,45 @@ exists there too.
 **Tests touched**: `test_gate_consolidation.py`'s `test_credit_spread_adx_still_blocks`
 updated for the new threshold (45 → 40). Full suite: 1212 passed, 3 skipped, 0 failed.
 `verify_invariants.py`: 57 passed, 1 warning (pre-existing/environmental), 0 failed.
+
+## 47. ema_crossover_v1 — EMA-reversal exit confirmation sped up 2 bars → 1 (user asked to look for data-driven fixes with available logs/trades, no waiting)
+
+Investigated ema_crossover_v1 using the full available trade history (271 trades) rather
+than waiting for a bigger post-fix sample, per explicit instruction. Classified
+`exit_reason` by type across the whole history: `"Reversal exit (CE/PE signal)"` — the
+EMA-reversal exit, promoted to this strategy's PRIMARY exit mechanism in the 2026-08-21
+redesign — covers 29 trades with a **0% win rate**, −₹106,298 net. MFE/MAE profile confirms
+why: these positions average only **+0.3%** favorable excursion ever (essentially never
+"right" even briefly) before averaging **−8.9%** adverse (individual trades as deep as
+−40% to −44%) by the time the exit actually fires.
+
+**This is not a new problem — it's the same one, previously "fixed" in the wrong
+direction.** The 2026-08-27 trade review found the *exact same symptom* ("44% of exits were
+EMA-reversal, ALL losses") on a 28-trade sample and treated it as a noise problem — firing
+on sub-tick EMA20/50 gaps. The fix then was `ema_reversal_min_gap_pct=0.001` (gap floor) and
+`ema_reversal_confirm_bars` raised 1→2 (require 2 confirmed bars, not 1). Over the much
+larger sample since (2026-08-27 → 2026-12-03), the win rate is still exactly 0%. Raising
+`confirm_bars` didn't cure the mechanism — it just delayed the *same* eventual exit by a
+full extra bar (5 min), during which theta/vega alone can crater an option's premium well
+before any large underlying move ever trips the (separately-checked, earlier-in-priority)
+underlying-based stop.
+
+**Fix**: `ema_reversal_confirm_bars` lowered 2 → 1 (both the class default in
+`ema_crossover.py` and the explicit override in `api/main.py`), the opposite direction from
+the 2026-08-27 attempt — cuts the confirmation lag roughly in half. `ema_reversal_min_gap_pct`
+(0.1%) kept unchanged — a single bar still can't fire on pure sub-tick noise, only this
+specific lag-reduction lever was touched.
+
+**Tests touched**: `test_trade_review_fixes_2026_08_27.py` — 5 existing tests that
+implicitly relied on the old default (not an explicit override) updated to pass
+`ema_reversal_confirm_bars=2` explicitly, since they're testing the multi-bar confirmation
+*mechanism* (still fully supported, just no longer the default) rather than "what the
+default happens to be"; 1 new test added confirming the new default (1) fires immediately;
+the main.py-wiring assertion updated 2→1; 2 window-sizing fixes (7000→7600, 6500→6900) for
+the new, larger inserted comment block pushing subsequent literals further into the dict —
+same recurring pattern as every other large-comment addition this session.
+`test_code_review_2026_08_28.py` — 4 more tests specifically about *partial* (not-yet-
+complete) confirmation-count bookkeeping, which only exists when `confirm_bars > 1`,
+updated to pass `ema_reversal_confirm_bars=2` explicitly for the same reason. Full suite:
+1213 passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 1 warning
+(pre-existing/environmental), 0 failed.
