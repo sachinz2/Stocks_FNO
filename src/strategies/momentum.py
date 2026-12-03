@@ -231,7 +231,25 @@ class MomentumStrategy(StrategyBase):
         # time-to-first-favorable-move data (trade_journal only has final
         # MFE/MAE, not a time series) -- revisit based on observed results,
         # same as every other data-driven change this session.
-        self.stall_exit_minutes = self.parameters.get("stall_exit_minutes", 15)
+        #
+        # REVISITED 2026-12-03 (user asked to look for data-driven fixes
+        # using whatever logs/trades exist, no waiting for a bigger
+        # sample): the "revisit based on observed results" above, now that
+        # results exist. The zero/near-zero-MFE group has grown to 39 of 69
+        # trades with MFE data (56.5% of ALL momentum_v1 trades), still 0%
+        # win rate, -Rs121,189 total -- effectively this strategy's ENTIRE
+        # realized loss (strategy total: -Rs135,061). The group that showed
+        # ANY real favorable move is only mildly negative (-Rs3,699, 30
+        # trades) -- the stall-exit mechanism is identifying exactly the
+        # right group, it's just not cutting it early enough. Checked actual
+        # hold times: the large majority of this group exits at almost
+        # exactly 15-16 minutes (the stall timer itself firing at its own
+        # threshold), with MAE already -3% to -9% individually by then.
+        # Tightened 15 -> 10 -- two 5-min bars is still enough to distinguish
+        # a real move from instant noise, same 2-bar-equivalent reasoning
+        # used throughout this codebase, while cutting the window this
+        # group's losses accumulate in by a third.
+        self.stall_exit_minutes = self.parameters.get("stall_exit_minutes", 10)
         # Once a position has been up at least this much from entry, it must
         # never be allowed to close as a realized loss -- see manage_position()'s
         # breakeven-stop check for why trailing_stop_pct alone doesn't guarantee this.

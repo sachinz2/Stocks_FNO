@@ -1072,3 +1072,37 @@ complete) confirmation-count bookkeeping, which only exists when `confirm_bars >
 updated to pass `ema_reversal_confirm_bars=2` explicitly for the same reason. Full suite:
 1213 passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 1 warning
 (pre-existing/environmental), 0 failed.
+
+## 48. momentum_v1 — stall_exit_minutes tightened 15 → 10, revisiting the 2026-10-21 "pick a starting point, revisit based on results" directive
+
+Same investigation pass as entries 46/47 (user: look for data-driven fixes from available
+logs/trades, no waiting). This exact pattern was already found once, on 2026-10-21: a
+43-trade review found positions whose premium NEVER traded above entry
+(`option_mfe_pct` stuck at 0.0) were 0% win rate (20 trades, −₹56,207), while positions
+with ANY favorable excursion were roughly breakeven. `stall_exit_minutes=15` was picked
+then as "a reasonable starting point... NOT derived from precise data... revisit based on
+observed results" — an explicit invitation this entry acts on.
+
+At 69 trades with MFE data now (vs ~43 then), the same "never favorable" group has grown
+to **39 trades (56.5% of all momentum_v1 trades)**, still 0% win rate, −₹121,189 total —
+effectively this strategy's **entire** realized loss (strategy total: −₹135,061). The
+group that showed any real favorable move at all is only mildly negative (−₹3,699, 30
+trades). The stall-exit mechanism is identifying exactly the right group — it just isn't
+cutting it early enough: checked actual hold times for this group, and the large majority
+exit at almost exactly 15-16 minutes (the stall timer firing at its own threshold), with
+MAE already −3% to −9% individually by then.
+
+**Fix**: `stall_exit_minutes` lowered 15 → 10 (class default in `momentum.py`, no explicit
+`api/main.py` override existed to also change). Two 5-minute bars is still enough to
+distinguish a real move from instant noise — the same reasoning already used elsewhere in
+this codebase for 2-bar confirmation windows — while cutting a third off the window this
+group's losses accumulate in.
+
+**Tests touched**: `test_momentum_v1_redesign_round2_2026_08_21.py` — the explicit
+default-value assertion renamed/updated (`test_stall_exit_minutes_default_is_15` →
+`test_stall_exit_minutes_default_is_10`), one boundary test's `minutes_since_entry`
+adjusted 14.9 → 9.9 to stay just below the new threshold, one comment corrected. Tests
+using an explicit `stall_exit_minutes=` override (configurability/disable tests,
+`test_momentum_exit_attribution_2026_11_18.py`'s STALL_EXIT tag test) needed no changes.
+Full suite: 1213 passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 1 warning
+(pre-existing/environmental), 0 failed.

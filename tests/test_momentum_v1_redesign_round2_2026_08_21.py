@@ -425,7 +425,7 @@ def test_stall_exit_does_not_fire_before_threshold():
     strat = _mom()
     pos = {
         "avg_price": 40.0, "peak_premium": 40.0, "current_adx": 30.0,
-        "minutes_since_entry": 14.9, "mfe_option_pct": 0.0,
+        "minutes_since_entry": 9.9, "mfe_option_pct": 0.0,
     }
     assert strat.manage_position(pos, 39.5) == "HOLD"
 
@@ -469,7 +469,7 @@ def test_stall_exit_is_configurable():
         "avg_price": 40.0, "peak_premium": 40.0, "current_adx": 30.0,
         "minutes_since_entry": 15.0, "mfe_option_pct": 0.0,
     }
-    # 15 min would trip the default 15-minute threshold, but this instance's is 60.
+    # 15 min would trip the default 10-minute threshold, but this instance's is 60.
     assert strat.manage_position(pos, 39.5) == "HOLD"
 
 
@@ -482,9 +482,13 @@ def test_stall_exit_can_be_disabled():
     assert strat.manage_position(pos, 39.5) == "HOLD"
 
 
-def test_stall_exit_minutes_default_is_15():
+def test_stall_exit_minutes_default_is_10():
+    # REVISITED 2026-12-03: lowered 15 -> 10 -- see momentum.py's matching
+    # comment (the zero-MFE group this exists to catch grew to 56.5% of all
+    # trades and effectively this strategy's entire realized loss, with most
+    # exiting at almost exactly the old 15-minute threshold itself).
     strat = _mom()
-    assert strat.stall_exit_minutes == 15
+    assert strat.stall_exit_minutes == 10
 
 
 # ── Engine: entry-context capture + threading ────────────────────────────────
