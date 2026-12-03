@@ -893,3 +893,58 @@ eligible there.
 an empty pool). `test_pool_status_2026_09_15.py`'s momentum pool count expectation corrected
 3 → 1. Full suite: 1206 passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 3
 warnings (pre-existing/environmental, unrelated), 0 failed.
+
+## 44. ZerodhaTicker's own token-refresh retry hit the dead-Twisted-reactor bug it was meant to route around
+
+Status check (2026-11-20 -> 2026-12-03) found a recurring pattern in the logs: "403
+Forbidden — WebSocket auth rejected" roughly every 1-3 days, followed minutes later by the
+separate `api/main.py` self-heal watchdog firing ("no ticks for Xs... exiting process for a
+full restart") and a clean recovery after the Docker restart. Self-healing, but worth
+root-causing rather than just letting it keep auto-restarting — and credit_spread_v1
+positions showed a genuine downstream cost: `trade_journal`-adjacent CRITICAL alerts for
+ONGC/LT/TORNTPHARM/HINDALCO/COALINDIA/HAL market data being stale for extended windows
+while those positions were open.
+
+**Root cause, traced through one full incident (2026-12-03 10:52-10:57)**: an ordinary
+WebSocket disconnect (code 1006, "closed uncleanly" — can happen for benign network
+reasons) triggers KiteTicker's own automatic reconnect using the *same* access token that
+was working seconds earlier. Zerodha rejects that immediate reconnect with a 403 (a known
+quirk: reconnecting too soon after a disconnect can look like a stale/duplicate session
+even with a valid token). `_on_error()` correctly closes the ticker and hands off to
+`_retry_with_fresh_token()`, which polls Redis every 60s for a token different from the
+one this process booted with (the 08:30 daily auth job writes a fresh one every morning;
+the running process's in-memory `self._access_token` is just a snapshot from whenever it
+last started, and is never told about the new one). At 10:53:04 (check #1) it genuinely
+found the fresh token and logged "reconnecting" — **but its recovery path called
+`self.start()`, which spins up a brand-new `KiteTicker().connect()` call in the SAME
+process.** KiteTicker runs on Twisted's global, process-wide reactor, which — per
+`api/main.py`'s own self-heal watchdog docstring, already documented from an earlier
+incident — can only be started once per process; a second `connect()` call in the same
+process can silently never deliver another real callback. Ticks stayed dead for another
+~4-5 minutes until the *separate*, slower watchdog in `api/main.py` independently noticed
+and did the one thing that actually works: a full `os._exit(1)` + Docker
+`restart: unless-stopped`.
+
+So `_retry_with_fresh_token()`'s own "fix" was hitting the exact failure mode the main
+watchdog exists to route around — it just took several extra minutes each time for the
+other mechanism to rediscover the same problem and finish the job properly.
+
+**Fix**: `_retry_with_fresh_token()`'s success path now does the same `os._exit(1)`
+directly the moment a fresh token is found, instead of calling `self.start()` in-process.
+Docker brings up a clean process (clean Twisted reactor) that reads whatever is currently
+in Redis — the same fresh token — immediately on boot. No behavior change to the giving-up
+path (still just logs a warning after `TOKEN_REFRESH_CHECK_MAX_ATTEMPTS`, same as before).
+
+**Tests touched**: new `test_zerodha_ticker_token_refresh_2026_12_03.py` (5 tests: exits
+the process on finding a fresh token and does NOT call `self.start()`; gives up cleanly
+after max attempts without exiting; a transient Redis read error doesn't abort the retry
+loop; the `_retry_in_progress` lock is still released even with `os._exit` mocked out for
+the test; `_schedule_token_refresh_retry()`'s lock still prevents a second concurrent
+retry thread). Added an explicit `return` immediately after `os._exit(1)` in the source —
+`os._exit()` never returns in production, but the explicit `return` keeps the function
+correct/testable if exit is ever mocked or (in some exotic future scenario) doesn't
+terminate. Full suite: 1211 passed, 3 skipped, 3 failed (pre-existing, confirmed
+unrelated — `test_index_support_2026_11_11.py`'s 3 NIFTY-weekly-expiry tests are flaky
+against the real wall-clock date as it advances, reproduced identically on unmodified
+master; not touched by this fix). `verify_invariants.py`: 57 passed, 2 warnings
+(pre-existing/environmental), 0 failed.

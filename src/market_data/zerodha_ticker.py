@@ -481,13 +481,33 @@ class ZerodhaTicker:
                     logger.debug(f"ZerodhaTicker: token-retry check failed: {e}")
                     continue
                 if token and token != self._access_token:
-                    logger.info(
+                    # Fixed 2026-12-03 (live incident, recurring every 1-3
+                    # days): this used to just set self._access_token and
+                    # call self.start() -- an IN-PROCESS reconnect, the
+                    # exact failure mode api/main.py's self-heal watchdog
+                    # docstring already documents as proven insufficient:
+                    # KiteTicker runs on Twisted's global process-wide
+                    # reactor, which can only be started once per process.
+                    # A fresh KiteTicker().connect() here still shares that
+                    # same reactor with the FIRST (403'd) connection attempt
+                    # in this process -- confirmed live: this logged
+                    # "reconnecting" and genuinely found a fresh token, but
+                    # ticks still didn't resume, leaving the separate
+                    # watchdog to notice ~4-5 minutes later and do a full
+                    # process exit anyway. Do that here directly instead of
+                    # waiting for the watchdog to rediscover the same dead-
+                    # reactor problem -- Docker's `restart: unless-stopped`
+                    # brings up a clean process that picks up this same
+                    # fresh Redis token immediately on boot.
+                    logger.critical(
                         f"ZerodhaTicker: fresh access token found in Redis (check #{attempt}) "
-                        "— reconnecting."
+                        "after a 403/exhausted-reconnect -- exiting process for a full restart "
+                        "rather than reconnecting in-process (same dead-Twisted-reactor risk "
+                        "the main self-heal watchdog already routes around)."
                     )
-                    self._access_token = token
-                    self.start()
-                    return
+                    import os
+                    os._exit(1)
+                    return  # os._exit() never returns in production; guards tests that mock it
 
             logger.warning(
                 f"ZerodhaTicker: no fresh access token after {TOKEN_REFRESH_CHECK_MAX_ATTEMPTS} "
