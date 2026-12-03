@@ -235,9 +235,22 @@ async def test_index_symbols_compete_for_ema_pool_only(monkeypatch):
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+import datetime as _dt
 
 from src.live_trading.live_trading_engine import LiveTradingEngine
 from src.core.enums import SignalType
+
+
+@pytest.fixture(autouse=True)
+def _pin_clock_outside_the_hour13_exclusion(monkeypatch):
+    # These tests drive the REAL _process_signal() end to end for NIFTY/
+    # BANKNIFTY -- without pinning the clock, they spuriously fail whenever
+    # the real wall-clock hour happens to be 13 (1-2pm IST), which
+    # ema_crossover_v1/momentum_v1 both exclude (data-driven trade review,
+    # unrelated to anything this file tests). Same fix already applied in
+    # test_rich_gate_rejection_detail_2026_09_16.py for the identical reason.
+    import src.live_trading.live_trading_engine as lte_module
+    monkeypatch.setattr(lte_module, "now_ist", lambda: _dt.datetime(2026, 11, 11, 10, 0, 0))
 
 
 class _FakeIndexEngine:

@@ -943,8 +943,12 @@ the test; `_schedule_token_refresh_retry()`'s lock still prevents a second concu
 retry thread). Added an explicit `return` immediately after `os._exit(1)` in the source —
 `os._exit()` never returns in production, but the explicit `return` keeps the function
 correct/testable if exit is ever mocked or (in some exotic future scenario) doesn't
-terminate. Full suite: 1211 passed, 3 skipped, 3 failed (pre-existing, confirmed
-unrelated — `test_index_support_2026_11_11.py`'s 3 NIFTY-weekly-expiry tests are flaky
-against the real wall-clock date as it advances, reproduced identically on unmodified
-master; not touched by this fix). `verify_invariants.py`: 57 passed, 2 warnings
+terminate. Found 3 pre-existing failures while running the suite (confirmed unrelated to
+this fix — reproduced identically on unmodified master): `test_index_support_2026_11_11.py`'s
+3 NIFTY-weekly-expiry tests don't pin the clock and were spuriously failing because the real
+wall-clock hour happened to be 13 (1-2pm IST) when run — the same hour=13 entry exclusion
+flakiness already fixed in `test_rich_gate_rejection_detail_2026_09_16.py` for the identical
+reason, just never applied to this file. Fixed alongside this change (same session, not
+worth a separate deploy for a test-only fix) by adding the same clock-pinning autouse
+fixture. Full suite: 1211 passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 2 warnings
 (pre-existing/environmental), 0 failed.
