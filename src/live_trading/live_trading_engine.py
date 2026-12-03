@@ -4512,16 +4512,34 @@ class LiveTradingEngine:
         # the first clean credit_spread_v1 candidate of the day and still
         # got blocked just over the 45 ceiling.
         #
-        # Reviewed 2026-11-06 (case-by-case loss review, as flagged above):
-        # ceiling restored 70 -> 45, a deliberate midpoint, not a return to
-        # the original 30. Of this strategy's 13 real trades to date, the
-        # ADX[30,45) band concentrated the damage -- 7 trades, 43% win,
-        # -Rs24,732 net (AXISBANK/ONGC/FORCEMOT/RELIANCE all lost there) --
-        # while ADX[45,60) was net positive (+Rs6,900, 2 trades: PATANJALI/
-        # COALINDIA) and the one ADX>60 trade (WIPRO, 62.7) was close to
-        # flat. Sample is small (13 trades, 7 in the worst bucket) -- this
-        # is a reasoned compromise informed by that data, not a precisely
-        # fitted threshold. Revisit once more trades accumulate past 45.
+        # Reviewed 2026-11-06 (case-by-case loss review, 13 trades then):
+        # ceiling restored 70 -> 45, a deliberate midpoint. That review
+        # could only slice the data into a single ADX[30,45) bucket --
+        # flagged then as "revisit once more trades accumulate past 45."
+        #
+        # REVISITED 2026-12-03 (user asked to investigate credit_spread_v1's
+        # declining rolling PF before it hit the explicit 1.0 tripwire --
+        # 2.39 lifetime had slid to 1.23 rolling over the prior 2 weeks). At
+        # 26 trades with ADX data, the finer-grained picture the Nov 6
+        # review couldn't see yet: ADX[25,40) is this strategy's best
+        # range by far (10 trades, 80% win, +Rs31,527) -- NOT part of the
+        # problem. The damage is concentrated specifically in ADX[40,45),
+        # the current ceiling's own top sliver: 11 trades (the single
+        # largest bucket, 42% of all ADX-tagged trades), 45% win, -Rs33,734
+        # net -- including this strategy's single worst loss ever (LT,
+        # ADX=44.2, -Rs24,671, short put blown through -207%) and its
+        # worst BEAR_CALL loss (FORCEMOT, ADX=40.7, -Rs12,120). Both
+        # directions (BULL_PUT and BEAR_CALL) lose in this specific band,
+        # ruling out a direction-specific explanation -- an already-extended
+        # trend this close to the ceiling is prone to a sharp reversal
+        # through the short strike, the same lesson already learned for
+        # ema_crossover_v1's own ADX ceiling. Ceiling tightened 45 -> 40,
+        # precisely targeting the newly-resolved bad sub-band while leaving
+        # the strategy's best range (25-40) untouched. The floor (currently
+        # 0, effectively dead code below since ADX can't be negative) shows
+        # a weaker, smaller signal in the same data (ADX<25: 5 trades, 60%
+        # win, -Rs5,191) -- NOT changed this round, too thin a sample to
+        # act on with any confidence.
         if _adx_cs < 0:
             logger.info(
                 f"[CreditSpread] {symbol} skipped — ADX={_adx_cs:.1f} < 0 "
@@ -4531,13 +4549,13 @@ class LiveTradingEngine:
                 "gate": "adx_passed", "value": round(_adx_cs, 2), "threshold": 0, "reason": "ADX_TOO_LOW_CONDOR_TERRITORY",
             }
             return
-        if _adx_cs > 45:
+        if _adx_cs > 40:
             logger.info(
-                f"[CreditSpread] {symbol} skipped — ADX={_adx_cs:.1f} > 45 "
+                f"[CreditSpread] {symbol} skipped — ADX={_adx_cs:.1f} > 40 "
                 "(trend too strong; blowthrough risk)"
             )
             self._last_gate_rejection = {
-                "gate": "adx_passed", "value": round(_adx_cs, 2), "threshold": 45, "reason": "ADX_TOO_HIGH_BLOWTHROUGH_RISK",
+                "gate": "adx_passed", "value": round(_adx_cs, 2), "threshold": 40, "reason": "ADX_TOO_HIGH_BLOWTHROUGH_RISK",
             }
             self._last_signal_metrics["signal"] = "BULL_PUT" if "PUT" in spread_type else "BEAR_CALL"
             self._last_signal_metrics["close"] = underlying_price

@@ -992,3 +992,41 @@ existing `test_on_ticks_routes_nifty_token_to_its_own_key_not_the_symbol_loop` (
 non-overlap case — unchanged, re-verified still passes byte-for-byte). Full suite: 1212
 passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 1 warning
 (pre-existing/environmental), 0 failed.
+
+## 46. credit_spread_v1 — ADX ceiling tightened 45 → 40, revisiting the Nov 6 "deliberate midpoint" at a larger sample
+
+User asked to investigate credit_spread_v1's declining rolling profit factor (2.39 lifetime,
+slid to 1.23 rolling over the prior 2 weeks, approaching but not yet crossing the 1.0
+tripwire set on 2026-11-20) rather than wait for the tripwire to actually fire.
+
+**Investigated BULL_PUT vs BEAR_CALL asymmetry first** (the strategy picks BULL_PUT in an
+uptrend, BEAR_CALL in a downtrend): BULL_PUT is 28 trades, 75% win, +₹80,186; BEAR_CALL is
+7 trades, 43% win, −₹14,550. A real gap, but too small a BEAR_CALL sample (7 trades, no new
+ones since 2026-11-02) to act on alone, and this strategy's "aligned with the trend" design
+is core to its thesis, not something to suppress on 7 data points.
+
+**The real, cleaner signal: ADX at entry.** This exact gate's own comment (entry ## 31,
+2026-11-06) had already found the [30,45) ADX band was where the damage concentrated, at
+13 trades then, and explicitly flagged "revisit once more trades accumulate past 45." At 26
+trades with ADX data now, the finer resolution the Nov 6 review couldn't see yet:
+ADX[25,40) is this strategy's best range by far (10 trades, 80% win, +₹31,527) — NOT part
+of the problem. The damage is concentrated specifically in ADX[40,45), the current
+ceiling's own top sliver: 11 trades (42% of all ADX-tagged trades — the single largest
+bucket), 45% win, −₹33,734 net. This single band alone accounts for more than the
+strategy's entire realized loss pool, and includes its single worst loss ever (LT,
+ADX=44.2, −₹24,671 — short put blown through −207%, held 6 days) and its worst BEAR_CALL
+loss (FORCEMOT, ADX=40.7, −₹12,120). Both BULL_PUT and BEAR_CALL lose in this specific
+band, ruling out a direction-specific explanation — an already-extended trend this close to
+the ceiling is prone to a sharp reversal through the short strike, the same lesson already
+proven for `ema_crossover_v1`'s own ADX ceiling tuning.
+
+**Fix**: ceiling tightened 45 → 40 — precisely targeting the newly-resolved bad sub-band
+while leaving the strategy's actual best range (25-40) completely untouched. The floor
+(currently 0, effectively dead code since ADX can't be negative) shows a weaker, smaller
+signal in the same data (ADX<25: 5 trades, 60% win, −₹5,191) — **not** changed this round,
+too thin a sample to act on with any confidence; noted for a future revisit once more data
+exists there too.
+
+**Tests touched**: `test_gate_consolidation.py`'s `test_credit_spread_adx_still_blocks`
+updated for the new threshold (45 → 40). Full suite: 1212 passed, 3 skipped, 0 failed.
+`verify_invariants.py`: 57 passed, 1 warning (pre-existing/environmental), 0 failed.
