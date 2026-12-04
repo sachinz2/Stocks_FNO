@@ -326,8 +326,22 @@ async def lifespan(app: FastAPI):
         # trade) -- a forward-looking experiment, not a proven fix. Revert
         # to False if volume collapses to ~0/day or the loss rate doesn't
         # improve after a real sample.
-        "mtf_strict": True, "mtf_strong_opposition_pct": 0.3,
-        "require_rs": True,
+        #
+        # REVERTED 2026-12-04 (user asked "why no intraday trades?" --
+        # investigated live rather than re-citing the regime gate): both of
+        # this experiment's own stated revert conditions are met. Live
+        # gate-audit snapshot the same day: 41 candidates passed the ADX
+        # gate, only 1 survived the RS gate -- a 97.6% rejection rate at
+        # this one filter alone. Separately, only 3 ema_crossover_v1 trades
+        # happened in the 2.5 weeks since 2026-11-19 (a different fix's own
+        # post-deploy check). Volume has collapsed far below even the
+        # "2-3/day" target this experiment was trying to hit, and the loss
+        # rate never improved either (rolling-30 PF has sat around 0.1-0.12
+        # throughout, nowhere near the pre-experiment 1.21). Reverting both
+        # back to the pre-2026-10-29 state, exactly as this comment's own
+        # authors said to.
+        "mtf_strict": False, "mtf_strong_opposition_pct": 0.3,
+        "require_rs": False,
         "ema_reversal_exit": True,
         # Fixed 2026-08-27 (trade review): 44% of all exits over Aug 24-26
         # were EMA-reversal exits, ALL losses, many firing on an EMA20/50

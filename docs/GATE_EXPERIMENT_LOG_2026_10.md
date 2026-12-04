@@ -1106,3 +1106,38 @@ using an explicit `stall_exit_minutes=` override (configurability/disable tests,
 `test_momentum_exit_attribution_2026_11_18.py`'s STALL_EXIT tag test) needed no changes.
 Full suite: 1213 passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 1 warning
 (pre-existing/environmental), 0 failed.
+
+## 49. ema_crossover_v1 — require_rs/mtf_strict reverted to False, closing out the 2026-10-29 experiment per its own stated conditions
+
+User asked "why no intraday trades?" — investigated live rather than re-citing the regime
+gate explanation. Current gate-audit snapshot: 41 ema_crossover_v1 candidates passed the
+ADX gate, only **1** survived the RS (relative-strength) gate the same day — a 97.6%
+rejection rate at this single filter. Cross-referenced against the ## 47 entry's own
+finding: only 3 ema_crossover_v1 trades total in the 2.5 weeks since 2026-11-19.
+
+Traced `require_rs`/`mtf_strict` to their origin: both were flipped `False → True` on
+2026-10-29 (commit `7f46397`, explicit user instruction, "even if just 2-3 trades per day,
+they should result in net profit") as a forward-looking experiment — a 191-trade review
+that day found neither ADX nor RVOL discriminated winners from losers anymore (rolling-30
+PF had collapsed to 0.073), so RS/MTF were tried as the two remaining "already-built"
+levers that might cut volume toward a 2-3/day target while biasing toward stronger setups.
+That commit's own comment states the exact revert condition: **"Revert to False if volume
+collapses to ~0/day or the loss rate doesn't improve after a real sample."** Over a month
+later, both halves of that OR condition are met — volume has collapsed far below even the
+2-3/day target the experiment was aiming for, and the loss rate never improved (rolling-30
+PF has sat around 0.1-0.12 ever since, nowhere near the pre-experiment 1.21). This was
+simply never revisited once it quietly failed.
+
+**Fix**: `require_rs` and `mtf_strict` both reverted to `False` in `api/main.py`'s
+EMA_CROSSOVER config — undoing the 2026-10-29 experiment in full, exactly as its own
+authors said to. The class-level defaults in `ema_crossover.py` were never touched by that
+experiment (confirmed still `False` there) — this was purely an `api/main.py`-wiring-level
+override that had drifted out of sync with its own stated exit criteria.
+
+**Tests touched**: `test_ema_crossover_v1_redesign_2026_08_21.py`'s and
+`test_third_review_2026_08_21.py`'s main.py-wiring assertions flipped back to `False`
+(renamed to match); 3 window-sizing fixes (6300/5700/7700, up from 5800/5500/6900) for the
+new, larger inserted comment block pushing subsequent literals further into the dict — the
+same recurring pattern as every other large-comment addition this session. Full suite:
+1213 passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 1 warning
+(pre-existing/environmental), 0 failed.

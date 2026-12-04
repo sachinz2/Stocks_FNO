@@ -395,10 +395,10 @@ def test_main_py_wires_entry_min_gap_pct():
     from src.api import main as main_module
     src = inspect.getsource(main_module)
     idx = src.index('StrategyRegistry.load_strategy("EMA_CROSSOVER"')
-    # Window widened 5000 -> 7000 (2026-10-29) -> 7600 (2026-12-03, the new
-    # ema_reversal_confirm_bars revisit comment pushed this literal further
-    # into the dict).
-    block = src[idx:idx + 7600]
+    # Window widened 5000 -> 7000 (2026-10-29) -> 7600 (2026-12-03) -> 8500
+    # (2026-12-04, the new require_rs/mtf_strict revert comment pushed this
+    # literal further into the dict).
+    block = src[idx:idx + 8500]
     assert '"entry_min_gap_pct": 0.0005' in block
 
 
@@ -615,10 +615,10 @@ def test_main_py_wires_all_four_fixes_for_ema_crossover():
     from src.api import main as main_module
     src = inspect.getsource(main_module)
     idx = src.index('StrategyRegistry.load_strategy("EMA_CROSSOVER"')
-    # Window widened 4000 -> 6500 (2026-10-29) -> 6900 (2026-12-03, the new
-    # ema_reversal_confirm_bars revisit comment pushed these literals
-    # further into the dict).
-    block = src[idx:idx + 6900]
+    # Window widened 4000 -> 6500 (2026-10-29) -> 6900 (2026-12-03) -> 7700
+    # (2026-12-04, the new require_rs/mtf_strict revert comment pushed
+    # these literals further into the dict).
+    block = src[idx:idx + 7700]
     assert '"adx_entry_threshold": 20' in block
     assert '"underlying_stop_atr_mult": 1.4' in block
     assert '"ema_reversal_min_gap_pct": 0.001' in block

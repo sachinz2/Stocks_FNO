@@ -65,20 +65,23 @@ def test_engine_rs_gate_respects_require_rs_override():
     assert 'getattr(strategy, "require_rs", True)' in rs_block
 
 
-def test_main_py_wires_require_rs_true_for_ema_crossover():
-    # EXPERIMENT (2026-10-29, explicit user instruction): flipped back to
-    # True -- see require_rs/mtf_strict's matching comment in main.py's
-    # EMA_CROSSOVER config dict for the full rationale (191-trade review,
-    # rolling-30 profit factor collapsed to 0.073, neither ADX nor RVOL
-    # discriminating winners from losers anymore).
+def test_main_py_wires_require_rs_false_for_ema_crossover():
+    # EXPERIMENT (2026-10-29, explicit user instruction): flipped to True.
+    # REVERTED 2026-12-04 (user asked "why no intraday trades?" -- live
+    # gate-audit showed 41 ADX-passed candidates, only 1 survived RS, and
+    # only 3 ema_crossover_v1 trades happened in the prior 2.5 weeks --
+    # both of the experiment's own stated revert conditions ("volume
+    # collapses to ~0/day" / "loss rate doesn't improve") were met. See
+    # require_rs/mtf_strict's matching comment in main.py's EMA_CROSSOVER
+    # config dict for the full data.
     from src.api import main as main_module
     src = inspect.getsource(main_module)
     idx = src.index('StrategyRegistry.load_strategy("EMA_CROSSOVER"')
-    # Window widened 3500 -> 5500 (2026-10-29): the new underlying_price_
-    # ceiling/mtf_strict/require_rs comment blocks pushed this literal
-    # further into the dict.
-    block = src[idx:idx + 5500]
-    assert '"require_rs": True' in block
+    # Window widened 3500 -> 5500 (2026-10-29) -> 5700 (2026-12-04, the new
+    # require_rs/mtf_strict revert comment pushed this literal further into
+    # the dict).
+    block = src[idx:idx + 5700]
+    assert '"require_rs": False' in block
 
 
 # ── GTT / active-structure publication race ──────────────────────────────────
