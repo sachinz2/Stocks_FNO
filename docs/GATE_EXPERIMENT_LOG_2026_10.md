@@ -1141,3 +1141,44 @@ new, larger inserted comment block pushing subsequent literals further into the 
 same recurring pattern as every other large-comment addition this session. Full suite:
 1213 passed, 3 skipped, 0 failed. `verify_invariants.py`: 57 passed, 1 warning
 (pre-existing/environmental), 0 failed.
+
+## 50. ema_crossover_v1 — stopped losing in-progress crossover confirmations to transient "UNKNOWN" regime blips
+
+User asked (again) why NIFTY/BANKNIFTY still weren't trading despite the Dec 3 tick-routing
+fix. Checked both ticks directly: BANKNIFTY genuinely healthy, NIFTY genuinely healthy too
+now (`zerodha_live_ticks`, fresh), EMA20/50 close (both near a cross, low ADX ~11-12).
+Checked logs for any NIFTY/BANKNIFTY signal activity and found something that explains more
+than just the index question: both symbols repeatedly appear in
+`"[ema_crossover_v1] on_pause: clearing pending signals for [...]"` log lines, each time
+paired with `"RegimeSwitching: PAUSED ema_crossover_v1 — regime=UNKNOWN not in its allowed
+set"` followed by a resume roughly 50-70 seconds later.
+
+**Root cause**: `detect()` correctly publishes the literal string `"UNKNOWN"` (not a guess)
+when VIX/NIFTY regime inputs are briefly unavailable (the 2026-09-15 fix this exact
+behavior is documented under). But `enforce_regime_switching()` computed
+`should_run = REGIME_STRATEGY_MAP.get("UNKNOWN", [])` — naturally empty, since `"UNKNOWN"`
+isn't a real regime key — so it paused **every** currently-active strategy on even a
+~60-second data blip. `ema_crossover_v1` is the only strategy listed under all 4 real
+regime keys (TRENDING/RANGE_BOUND/VOLATILE/LOW_VOL) — there is no real regime it would
+ever be excluded from, so pausing it on UNKNOWN protects against nothing. But
+`on_pause()` destructively clears every symbol's in-progress multi-bar entry confirmation
+(`_pending_signal`/`_pending_count`/`_pending_bar_key`) — confirmed live: 4 occurrences in
+the prior 5 days, each wiping dozens of pending candidates (including NIFTY and BANKNIFTY,
+both caught mid-confirmation) that then had to restart their 2-bar confirmation from zero.
+
+**Fix**: `enforce_regime_switching()` now special-cases `regime == "UNKNOWN"` —
+`should_run` becomes the intersection of every real regime's strategy list (currently just
+`{ema_crossover_v1}`) instead of the empty set. A strategy eligible under every possible
+real regime keeps running through a classification blip; any strategy that ISN'T
+universally eligible (`credit_spread_v1`/`iron_condor_v1`/`momentum_v1`) still correctly
+pauses on UNKNOWN exactly as before — the fix changes nothing for them.
+
+**Tests touched**: `test_regime_detector.py` — the existing
+`test_unknown_regime_blocks_all_new_entries_but_is_not_a_special_case_in_enforce` renamed
+to `test_unknown_regime_still_pauses_a_strategy_not_eligible_in_every_real_regime` (same
+assertion, now-accurate name and comment — `credit_spread_v1` correctly still pauses); 1
+new test added confirming `ema_crossover_v1` specifically does NOT pause on UNKNOWN. The
+two existing tests for a genuine Redis miss/error (`regime is None`, a different code path
+entirely, untouched by this fix) needed no changes. Full suite: 1214 passed, 3 skipped, 0
+failed. `verify_invariants.py`: 57 passed, 1 warning (pre-existing/environmental), 0
+failed.

@@ -443,7 +443,27 @@ class MarketRegimeDetector:
             )
             return
         active   = StrategyRegistry.get_active_strategies()
-        should_run = set(REGIME_STRATEGY_MAP.get(regime, []))
+        # Fixed 2026-12-09 (user asked why NIFTY/BANKNIFTY still weren't
+        # trading): UNKNOWN isn't a real regime, so REGIME_STRATEGY_MAP has
+        # no entry for it -- should_run used to come back empty, pausing
+        # EVERY active strategy on even a brief (~60s, confirmed live)
+        # data-availability blip. For a strategy eligible in ALL FOUR real
+        # regimes (currently only ema_crossover_v1), that pause protects
+        # against nothing -- there's no real regime it would have been
+        # excluded from anyway -- while on_pause() destructively clears
+        # EVERY symbol's in-progress multi-bar entry confirmation (dozens
+        # of candidates per occurrence, confirmed live 4 times in 5 days,
+        # including NIFTY/BANKNIFTY caught mid-confirmation each time).
+        # During UNKNOWN specifically, keep running whatever would be
+        # eligible under every possible real regime -- we don't know which
+        # one we're actually in, but a universally-eligible strategy
+        # doesn't care. Strategies that AREN'T universally eligible still
+        # correctly pause on UNKNOWN, same as before.
+        if regime == "UNKNOWN":
+            _real_regime_lists = [set(v) for k, v in REGIME_STRATEGY_MAP.items() if k != "UNKNOWN"]
+            should_run = set.intersection(*_real_regime_lists) if _real_regime_lists else set()
+        else:
+            should_run = set(REGIME_STRATEGY_MAP.get(regime, []))
 
         for sid, instance in active.items():
             should_be_active = sid in should_run

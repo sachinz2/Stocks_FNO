@@ -524,10 +524,12 @@ async def test_detect_classifies_normally_when_both_real_inputs_present():
 
 
 @pytest.mark.asyncio
-async def test_unknown_regime_blocks_all_new_entries_but_is_not_a_special_case_in_enforce():
-    # REGIME_STRATEGY_MAP.get("UNKNOWN", []) is naturally empty -- no special
-    # casing needed in enforce_regime_switching() itself for this to pause
-    # every currently-active strategy's new entries.
+async def test_unknown_regime_still_pauses_a_strategy_not_eligible_in_every_real_regime():
+    # Fixed 2026-12-09: enforce_regime_switching() now special-cases UNKNOWN
+    # (see its own matching comment) -- credit_spread_v1 is NOT listed under
+    # every one of REGIME_STRATEGY_MAP's real regime keys (missing from
+    # LOW_VOL), so it must still correctly pause here, same as before this
+    # fix.
     sid = "credit_spread_v1"
     _register(sid, is_active=True, paused_by=None)
     try:
@@ -536,6 +538,27 @@ async def test_unknown_regime_blocks_all_new_entries_but_is_not_a_special_case_i
         inst = StrategyRegistry._active_instances[sid]
         assert inst.is_active is False
         assert inst.paused_by == "regime"
+    finally:
+        del StrategyRegistry._active_instances[sid]
+
+
+@pytest.mark.asyncio
+async def test_unknown_regime_does_not_pause_a_strategy_eligible_in_every_real_regime():
+    # Fixed 2026-12-09 (live incident, user asked "why no trades on
+    # indices?"): a strategy listed under EVERY one of REGIME_STRATEGY_MAP's
+    # real regime keys (currently only ema_crossover_v1) gains nothing from
+    # being paused on UNKNOWN -- there's no real regime it would have been
+    # excluded from anyway -- while on_pause() destructively clears every
+    # symbol's in-progress multi-bar entry confirmation. Confirmed live: 4
+    # occurrences in 5 days, each wiping dozens of pending candidates
+    # (including NIFTY/BANKNIFTY) on a ~60s data-availability blip.
+    sid = "ema_crossover_v1"
+    _register(sid, is_active=True, paused_by=None)
+    try:
+        detector = MRD(_FakeRedisRegime("UNKNOWN"))
+        await detector.enforce_regime_switching()
+        inst = StrategyRegistry._active_instances[sid]
+        assert inst.is_active is True
     finally:
         del StrategyRegistry._active_instances[sid]
 
