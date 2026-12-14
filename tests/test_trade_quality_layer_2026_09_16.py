@@ -356,6 +356,7 @@ class _FakeOptionQualityEngine:
     _audit_gate = LiveTradingEngine._audit_gate
     _has_active_multi_leg_structure = LiveTradingEngine._has_active_multi_leg_structure
     _OPTION_MAX_SPREAD_PCT = LiveTradingEngine._OPTION_MAX_SPREAD_PCT
+    _MIN_ENTRY_OPTION_PREMIUM = LiveTradingEngine._MIN_ENTRY_OPTION_PREMIUM
 
     def __init__(self, tick15_value):
         self._active_spreads = {}
@@ -511,4 +512,58 @@ async def test_option_quality_gate_is_skippable_per_strategy(monkeypatch):
     assert quality_calls == [], "opted-out strategy must not even fetch quality metrics"
     stats = fake._signal_gate_stats.get("momentum_v1", {})
     assert stats.get("option_quality_passed", 0) >= 1
+    assert fake.order_manager.place_order.await_count == 1
+
+
+# ── Minimum entry option premium floor (2026-12-14, live incident) ─────────
+# Kill switch tripped on "Max Daily Loss Reached" -- traced to a single
+# IDEA entry at Rs0.79 premium (71,475-lot position, 2-minute hold,
+# -Rs24,436). 37 trades across all four strategies entered below Rs2
+# premium, -Rs2,48,238 combined -- over 30% of the system's entire
+# lifetime realized loss. See _MIN_ENTRY_OPTION_PREMIUM's docstring in
+# live_trading_engine.py for the full bucketed data.
+
+@pytest.mark.asyncio
+async def test_single_leg_entry_blocked_when_premium_below_the_floor(monkeypatch):
+    import datetime as _dt
+    import src.live_trading.live_trading_engine as lte_module
+    monkeypatch.setattr(lte_module, "now_ist", lambda: _dt.datetime(2026, 10, 15, 10, 0, 0))
+
+    async def _fake_quote(contract, kite, redis):
+        return 0.79  # the exact IDEA incident price
+
+    monkeypatch.setattr("src.market_data.option_chain.get_option_quote", _fake_quote)
+    fake = _FakeOptionQualityEngine(_AGREEING_TICK15)
+
+    await LiveTradingEngine._process_signal(fake, _oq_strategy(), "SBIN", vix=15.0, regime="TRENDING")
+
+    rej = fake._last_gate_rejection
+    assert rej is not None
+    assert rej["gate"] == "option_quality_passed"
+    assert rej["reason"] == "OPTION_PREMIUM_TOO_LOW"
+    assert rej["value"] == 0.79
+    assert rej["threshold"] == 2.0
+    assert fake.order_manager.place_order.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_single_leg_entry_not_blocked_when_premium_is_at_the_floor(monkeypatch):
+    # Guard against over-fixing: exactly Rs2.00 (the floor itself) must
+    # still pass -- only strictly BELOW the floor blocks.
+    import datetime as _dt
+    import src.live_trading.live_trading_engine as lte_module
+    monkeypatch.setattr(lte_module, "now_ist", lambda: _dt.datetime(2026, 10, 15, 10, 0, 0))
+
+    async def _fake_quote(contract, kite, redis):
+        return 2.0
+
+    async def _fake_quality(contract, kite):
+        return {"bid": 1.9, "ask": 2.1, "spread_pct": 5.0, "oi": 50000, "volume": 20000}
+
+    monkeypatch.setattr("src.market_data.option_chain.get_option_quote", _fake_quote)
+    monkeypatch.setattr("src.market_data.option_chain.get_option_quality_metrics", _fake_quality)
+    fake = _FakeOptionQualityEngine(_AGREEING_TICK15)
+
+    await LiveTradingEngine._process_signal(fake, _oq_strategy(), "SBIN", vix=15.0, regime="TRENDING")
+
     assert fake.order_manager.place_order.await_count == 1

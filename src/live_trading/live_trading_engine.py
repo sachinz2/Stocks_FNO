@@ -875,6 +875,15 @@ class LiveTradingEngine:
     # too thin to confirm or refute.
     _ELEVATED_VIX_ENTRY_CEILING = 16.0
 
+    # EXPERIMENT (2026-12-14, live incident -- kill switch tripped on "Max
+    # Daily Loss Reached"): see _process_signal()'s matching comment for
+    # the full data (37 trades entered below this floor across all four
+    # strategies, -Rs2,48,238 combined, over 30% of the system's entire
+    # lifetime realized loss). Applied uniformly to every entry path's
+    # resolved option premium -- single-leg BUY, credit_spread_v1's short
+    # leg, iron_condor_v1's both short legs.
+    _MIN_ENTRY_OPTION_PREMIUM = 2.0
+
     async def _check_signal_staleness(self) -> None:
         """
         Alerts once per trading day (called from send_daily_report) if a
@@ -3979,6 +3988,38 @@ class LiveTradingEngine:
                 "guessed ATR-based price)."
             )
             return
+        # EXPERIMENT (2026-12-14, live incident -- kill switch tripped on
+        # "Max Daily Loss Reached"): traced the day's single biggest loss to
+        # IDEA26DEC12PE entered at Rs0.79 (71,475-lot position, a two-minute
+        # hold that still lost -Rs24,436). Checked the full history: 37
+        # trades entered below Rs2 premium, across ALL FOUR strategies, sum
+        # to -Rs2,48,238 -- over 30% of the entire system's lifetime
+        # realized loss. Bucketed by entry price: <Rs1 averages -Rs6,748/
+        # trade, Rs1-2 averages -Rs6,673/trade (5.3% win rate on 19 trades)
+        # -- both categorically worse than every other band (Rs2-3 onward
+        # averages -Rs764 to -Rs1,983). This matches PaperBroker's OWN
+        # fill-simulation bucketing (_fill_simulation()'s docstring: <=Rs1.00
+        # options get up to 15% extra slippage, <=Rs0.30 up to 30% -- cheap,
+        # near-worthless options are modeled as genuinely illiquid for a
+        # reason). A tiny absolute premium means a tiny absolute price move
+        # is simultaneously a huge PERCENTAGE move (destabilizing every
+        # %-based stop/target) and forces a correspondingly enormous lot
+        # quantity to reach normal position sizing -- the combination is
+        # what turned a 2-minute IDEA hold into a 5-figure loss. Applied to
+        # all three entry paths (this one, credit_spread_v1's short leg,
+        # iron_condor_v1's both short legs) since the pattern spans every
+        # strategy equally.
+        if _real_p < self._MIN_ENTRY_OPTION_PREMIUM:
+            logger.warning(
+                f"[{strategy.name}] {symbol} skipped — option premium Rs{_real_p:.2f} "
+                f"< Rs{self._MIN_ENTRY_OPTION_PREMIUM:.2f} floor (too cheap/illiquid -- "
+                "a tiny absolute price move becomes a destabilizing percentage swing)."
+            )
+            self._last_gate_rejection = {
+                "gate": "option_quality_passed", "value": round(_real_p, 2),
+                "threshold": self._MIN_ENTRY_OPTION_PREMIUM, "reason": "OPTION_PREMIUM_TOO_LOW",
+            }
+            return
         option_p = _real_p
 
         # Option-quality filter (2026-09-16, "Trade Quality Layer" v1 of 3,
@@ -4729,6 +4770,23 @@ class LiveTradingEngine:
             )
             return
         short_p, long_p = _entry_prices
+
+        # EXPERIMENT (2026-12-14, live incident) -- see _process_signal()'s
+        # matching comment and _MIN_ENTRY_OPTION_PREMIUM's docstring for the
+        # full data. The short leg is what this check matters for -- it's
+        # the one actually SOLD, and a too-cheap short premium is exactly
+        # the "tiny absolute price move becomes a destabilizing percentage
+        # swing" pattern the data showed.
+        if short_p < self._MIN_ENTRY_OPTION_PREMIUM:
+            logger.info(
+                f"[CreditSpread] {symbol} skipped — short leg premium Rs{short_p:.2f} "
+                f"< Rs{self._MIN_ENTRY_OPTION_PREMIUM:.2f} floor (too cheap/illiquid)."
+            )
+            self._last_gate_rejection = {
+                "gate": "option_quality_passed", "value": round(short_p, 2),
+                "threshold": self._MIN_ENTRY_OPTION_PREMIUM, "reason": "OPTION_PREMIUM_TOO_LOW",
+            }
+            return
 
         if not await self._check_multi_leg_liquidity(strategy, "CreditSpread", [short_contract, long_contract]):
             return
@@ -6069,6 +6127,28 @@ class LiveTradingEngine:
             return
         put_short_p, put_long_p = _put_prices
         call_short_p, call_long_p = _call_prices
+
+        # EXPERIMENT (2026-12-14, live incident) -- see _process_signal()'s
+        # matching comment and _MIN_ENTRY_OPTION_PREMIUM's docstring for the
+        # full data. Checked on BOTH short legs independently -- either one
+        # being too cheap/illiquid is the same "tiny absolute price move
+        # becomes a destabilizing percentage swing" pattern the data showed
+        # (confirmed live: POWERGRID's put short leg at Rs1.01 was this
+        # strategy's single worst loss ever, -Rs40,554).
+        if put_short_p < self._MIN_ENTRY_OPTION_PREMIUM or call_short_p < self._MIN_ENTRY_OPTION_PREMIUM:
+            _cheap_leg, _cheap_p = (
+                ("put", put_short_p) if put_short_p < call_short_p else ("call", call_short_p)
+            )
+            logger.info(
+                f"[IronCondor] {symbol} skipped — {_cheap_leg} short leg premium "
+                f"Rs{_cheap_p:.2f} < Rs{self._MIN_ENTRY_OPTION_PREMIUM:.2f} floor "
+                "(too cheap/illiquid)."
+            )
+            self._last_gate_rejection = {
+                "gate": "option_quality_passed", "value": round(_cheap_p, 2),
+                "threshold": self._MIN_ENTRY_OPTION_PREMIUM, "reason": "OPTION_PREMIUM_TOO_LOW",
+            }
+            return
 
         if not await self._check_multi_leg_liquidity(strategy, "IronCondor", [psc, plc, csc, clc]):
             return

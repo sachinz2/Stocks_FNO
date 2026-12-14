@@ -1224,3 +1224,55 @@ at 14:30). `test_trade_review_fixes_2026_08_27.py`'s existing log-level test upd
 the new cutoff string (same assertion, just the literal text matched). Full suite: 1216
 passed, 3 skipped, 0 failed. `verify_invariants.py`: 58 passed, 2 warnings
 (pre-existing/environmental), 0 failed.
+
+## 52. New minimum entry option premium floor (₹2) — live incident, kill switch tripped on "Max Daily Loss Reached"
+
+The kill switch tripped today on the daily loss limit. Traced the single biggest
+contributor: `ema_crossover_v1` entered `IDEA26DEC12PE` at ₹0.79 premium — a 71,475-lot
+position (IDEA's own share price is ~₹11.59, so lot sizes are naturally huge to
+compensate) — held 2 minutes, exited at ₹0.45 actual fill (the decision was made off a
+stale ₹0.59 "current premium" the exit_reason string quoted, a real fill-vs-decision-price
+gap on an illiquid contract), for −₹24,436.
+
+**Checked how widespread this is — not a one-off.** Across the full trade history, **37
+trades entered below ₹2 premium, spanning all four strategies, sum to −₹2,48,238 — over
+30% of the system's entire lifetime realized loss.** Bucketed by entry price: `<₹1`
+averages −₹6,748/trade; `₹1-2` averages −₹6,673/trade (5.3% win rate on 19 trades) — both
+categorically worse than every other band (₹2-3 onward averages only −₹764 to −₹1,983).
+`IDEA` alone appears 4 times across `momentum_v1`/`ema_crossover_v1` (−₹86,751 combined);
+`SUZLON` 5 times in `ema_crossover_v1` (−₹20,355); `ONGC` repeatedly across
+`credit_spread_v1`/`iron_condor_v1`.
+
+**Root cause**: this matches `PaperBroker`'s own fill-simulation bucketing exactly
+(`_fill_simulation()`'s docstring: options `≤₹1.00` get up to 15% extra slippage, `≤₹0.30`
+up to 30% — the system already internally classifies these as genuinely illiquid). A tiny
+absolute premium means a tiny absolute price move is simultaneously (a) a huge percentage
+move, destabilizing every %-based stop/target this codebase relies on everywhere, and (b)
+paired with a correspondingly enormous lot quantity to reach normal position sizing — the
+combination is what turns a 2-minute hold into a 5-figure loss. The system had a
+*simulated-realism* signal for "this is dangerous" the whole time; nothing was gating
+entries on it.
+
+**Fix**: new `_MIN_ENTRY_OPTION_PREMIUM = 2.0` class constant, checked at all three entry
+points uniformly — the single-leg path (`ema_crossover_v1`/`momentum_v1`, right after the
+real quote is confirmed), `credit_spread_v1`'s short leg, and `iron_condor_v1`'s both short
+legs independently (either one being too cheap blocks the whole structure — confirmed live:
+POWERGRID's put short leg at ₹1.01 was this strategy's single worst loss ever, −₹40,554).
+New `OPTION_PREMIUM_TOO_LOW` rejection reason under the existing `option_quality_passed`
+gate (already shared by the bid-ask-spread quality check, same convention).
+
+**Tests touched**: `test_trade_quality_layer_2026_09_16.py` — 2 new behavioral tests (blocks
+below the floor using the exact IDEA incident price, passes at exactly ₹2.00 — guard
+against over-fixing); the existing `_FakeOptionQualityEngine` fixture needed the new class
+constant bound (same `SimpleNamespace`-style binding gap hit before). New
+`test_min_entry_premium_floor_2026_12_14.py` (5 source-inspection tests for
+`credit_spread_v1`/`iron_condor_v1` — too deep a precondition chain for behavioral
+coverage, same established convention — confirming both check their short leg(s), and run
+before the more expensive liquidity check). Full suite: 1223 passed, 3 skipped, 0 failed.
+`verify_invariants.py`: 58 passed, 2 warnings (pre-existing/environmental), 0 failed.
+
+**Note**: kill switch is correctly still active live (`"Max Daily Loss Reached"`, confirmed
+via direct API check, independent of what `verify_invariants.py`'s own snapshot showed) —
+it re-derives from real DB state every cycle, not a one-time in-memory flag, so it will
+immediately re-trip through this deploy's restart if today's loss condition still holds.
+Deliberately not touched or reset as part of this fix.
