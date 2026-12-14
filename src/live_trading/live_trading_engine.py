@@ -4316,9 +4316,27 @@ class LiveTradingEngine:
         # ever happened downstream, indistinguishable from a genuine bug
         # without reading the code directly. Correct, intended behavior,
         # but needs to be observable.
-        _ENTRY_CUTOFF_HOUR, _ENTRY_CUTOFF_MIN = 14, 30
+        #
+        # TIGHTENED 14:30 -> 11:00 (2026-12-10, user asked for data-driven
+        # ways to tilt credit_spread_v1 further toward profitable): hour-
+        # of-day breakdown across all 37 lifetime trades shows a sharp,
+        # consistent split -- hour=9 (market-open entries, 21 trades) is
+        # 85.7% win, +Rs84,209 alone; hour=10 (4 trades) is also net
+        # positive, +Rs10,966. Every hour from 11 onward, combined, is a
+        # net LOSER (12 trades, -Rs27,006) despite one locally-positive
+        # hour (12) within that span -- hour=13 alone is 0% win on 2
+        # trades, -Rs15,597. Plausible mechanism: this strategy's pool
+        # scoring picks its best candidate fresh each cycle, so the
+        # earliest cycles of the day get first pick of the full day's
+        # opportunity set; entries surviving into an already-skimmed,
+        # later-cycle pool are structurally lower-conviction leftovers, not
+        # a time-of-day effect on the market itself. Individual hour
+        # buckets past 10am are thin (3-6 trades each) -- the aggregate
+        # "after 10am" split (25 good vs 12 bad trades) is the real
+        # evidence, not any single hour's number alone.
+        _ENTRY_CUTOFF_HOUR, _ENTRY_CUTOFF_MIN = 11, 0
         if (now.replace(tzinfo=None).hour, now.replace(tzinfo=None).minute) >= (_ENTRY_CUTOFF_HOUR, _ENTRY_CUTOFF_MIN):
-            logger.info(f"[CreditSpread] {symbol} skipped — past entry cutoff 14:30 IST.")
+            logger.info(f"[CreditSpread] {symbol} skipped — past entry cutoff 11:00 IST.")
             return
 
         # D: SL frequency circuit breaker — block re-entry after 2+ adverse exits in 5 days.

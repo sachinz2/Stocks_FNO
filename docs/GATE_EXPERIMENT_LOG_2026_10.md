@@ -1182,3 +1182,45 @@ two existing tests for a genuine Redis miss/error (`regime is None`, a different
 entirely, untouched by this fix) needed no changes. Full suite: 1214 passed, 3 skipped, 0
 failed. `verify_invariants.py`: 57 passed, 1 warning (pre-existing/environmental), 0
 failed.
+
+## 51. credit_spread_v1 — entry cutoff tightened 14:30 → 11:00 IST, a new lever beyond re-tuning existing gates
+
+User asked directly whether there's scope to fine-tune or ADD something to tilt
+credit_spread_v1 further toward profitable, rather than just re-checking existing gates.
+Re-ran the full 37-trade history fresh rather than assuming the Dec 3 ADX-ceiling fix was
+the only lever left.
+
+**Two things checked and set aside** (no action, evidence too weak or already handled):
+BULL_PUT vs BEAR_CALL asymmetry (73.3% win/+₹82,720 vs 42.9% win/−₹14,550) is real but the
+BEAR_CALL side is still only 7 trades with no new ones since Nov 2 — not enough to act on
+beyond what's already understood. The ADX[40,45) loss concentration found on Dec 3 is
+confirmed even more clearly with the fuller dataset (7 trades, 43% win, −₹39,732) — but
+already excluded going forward by the Dec 3 ceiling fix; it's still inside the rolling-30
+window (explaining the recent PF dip to ~1.1) and will age out on its own over the next few
+weeks as new, ADX-capped trades replace it.
+
+**The new finding**: hour-of-day breakdown shows a sharp, consistent split that's been
+sitting in the data the whole time. Hour=9 (market-open entries, 21 of 37 trades) is 85.7%
+win, **+₹84,209 alone** — more than the strategy's entire lifetime total. Hour=10 (4
+trades) is also net positive (+₹10,966). Every hour from 11 onward, combined, is a net
+**loser** (12 trades, −₹27,006) despite one locally-positive hour within that span (12:00,
++₹4,337) — hour=13 alone is 0% win on 2 trades, −₹15,597. Individual hour buckets past
+10am are thin (3-6 trades each), but the aggregate "after 10am" split (25 good vs 12 bad
+trades) is a much more robust comparison than any single hour. Plausible mechanism: this
+strategy's pool scorer picks its single best-ranked candidate fresh each cycle — the
+earliest cycles of the trading day get first pick of the *entire* day's opportunity set,
+while entries surviving into an already-skimmed, later-cycle pool are structurally weaker
+leftovers, not a genuine time-of-day effect on the market itself.
+
+**Fix**: the existing "no new entries after 14:30 IST" cutoff (added 2026-08-13, originally
+just to leave room before EOD square-off) tightened to 11:00 IST. `iron_condor_v1`'s
+identical, separately-coded cutoff left untouched — its own hour-of-day data shows no
+equivalent "golden hour," every hour there is a net loser, so there's no evidence this
+same lever applies to it.
+
+**Tests touched**: new `test_credit_spread_entry_cutoff_2026_12_10.py` (2 tests: the new
+11:00 boundary is in place and blocking, `iron_condor_v1`'s cutoff is confirmed untouched
+at 14:30). `test_trade_review_fixes_2026_08_27.py`'s existing log-level test updated for
+the new cutoff string (same assertion, just the literal text matched). Full suite: 1216
+passed, 3 skipped, 0 failed. `verify_invariants.py`: 58 passed, 2 warnings
+(pre-existing/environmental), 0 failed.

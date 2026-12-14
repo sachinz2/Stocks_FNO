@@ -645,8 +645,11 @@ def test_engine_passes_contract_and_bar_key_into_manage_position():
 # deliberate pre-EOD entry cutoff), but needed to be observable.
 
 def test_credit_spread_entry_cutoff_is_logged_at_info_not_debug():
+    # Cutoff tightened 14:30 -> 11:00 on 2026-12-10 (see live_trading_engine.py's
+    # matching comment) -- this test only cares about the log LEVEL, not the
+    # specific cutoff time.
     src = inspect.getsource(LiveTradingEngine._process_credit_spread)
-    idx = src.index("past entry cutoff 14:30 IST")
+    idx = src.index("past entry cutoff 11:00 IST")
     block = src[max(0, idx - 120):idx]
     assert "logger.info(" in block
     assert "logger.debug(" not in block
