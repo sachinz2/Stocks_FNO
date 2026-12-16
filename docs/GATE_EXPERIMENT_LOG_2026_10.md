@@ -1276,3 +1276,54 @@ via direct API check, independent of what `verify_invariants.py`'s own snapshot 
 it re-derives from real DB state every cycle, not a one-time in-memory flag, so it will
 immediately re-trip through this deploy's restart if today's loss condition still holds.
 Deliberately not touched or reset as part of this fix.
+
+## 53. iron_condor_v1 asymmetric put-wing risk control (2026-12-16, cross-strategy review)
+
+User asked for a fix/add pass across all four strategies. Pulled the full 609-trade
+history rather than re-checking already-known gates, and found a new, specific asymmetry
+in `iron_condor_v1`'s 39 trades: **PUT-wing failures average −₹8,750/trade vs CALL-wing
+failures averaging −₹3,008/trade — 2.9x worse per trade — despite PUT failing LESS often
+(7 vs 13 times)**. Strike selection is confirmed symmetric (same delta targets both
+sides, unchanged in this fix); the asymmetry tracks the market's own `market_direction`,
+which has sat persistently BEARISH for weeks (see entry ## 39, the direction-neutral entry
+filter) — when this market actually drops, the put wing is the one that blows through
+hard.
+
+**Fix**: `IronCondorStrategy` gets two new put-only, tighter risk parameters —
+`put_stop_loss_multiple` (1.5x, vs the call wing's unchanged `stop_loss_multiple` 2.0x)
+and `put_delta_breach_threshold` (0.35, vs the call wing's unchanged hardcoded 0.40). Both
+consumed in the engine's condor-exit loop (`_check_condor_exits`) with a `getattr(...,
+default)` fallback to the old symmetric value when no strategy instance is resolvable
+(e.g. a test double with `active_strategies={}`) — zero behavior change for anything that
+doesn't pass a real `IronCondorStrategy`. Call-wing thresholds are deliberately untouched;
+this is a put-only tightening, not a general de-risking of the whole structure.
+
+Also checked (same investigation pass, no code change yet):
+- `momentum_v1`: since the 2026-10-22 TRENDING-only regime restriction, it's run
+  **3.4% win rate (1 win in 29 trades), −₹65,094 total** — worse than its RANGE_BOUND-era
+  average. Checked whether RVOL breakout-confirmation strength (weak "flat ≥0.3" tier vs
+  strong "expansion ≥1.3" tier) explains it — both tiers show **0% win rate**, ruling that
+  out as the lever. Two redesign rounds plus this regime restriction have not produced an
+  edge in any regime tested. No new parameter change proposed here — flagged for an
+  explicit keep/exclude-from-go-live decision rather than another tuning pass.
+- `ema_crossover_v1`: losers are "wrong almost immediately" (avg MFE 1.83% before −10.37%
+  MAE) — same signature as momentum_v1. The Dec 4 RANGE_BOUND ADX tightening (no-OR-rising
+  bypass) is the right-shaped fix but only 2 days old (38 trades, 27.5% WR) — too early to
+  grade. No hour-of-day lever exists here (every hour is a net loser, unlike
+  credit_spread_v1) so no cutoff added.
+- `credit_spread_v1`: rolling-30 PF at 0.859 (below the 1.0 tripwire). One outlier — the
+  2026-11-11 LT trade lost −₹24,671 against roughly double its apparent defined-risk max
+  for that wing width — checked two other large recent losers (JSWSTEEL, HINDALCO) and
+  both stayed well inside their theoretical max loss, so this reads as a one-off
+  fill/slippage issue on an illiquid leg, not a systemic flaw. No parameter change — per
+  the existing monitoring plan, don't touch a strategy that's still net-positive lifetime
+  on a 15-trade sample.
+
+**Tests**: 4 new tests in `test_live_trading_engine.py` using the existing
+`_FakeCondorExitEngine` harness — put wing at 1.6x sold price closes (above its new 1.5x
+floor, below the call wing's unchanged 2.0x), the same 1.6x move on the call wing does
+NOT close, the `active_strategies={}` fallback preserves the old symmetric 2.0x behavior,
+and a source-inspection test for the delta-breach threshold (too deep a precondition
+chain — real Black-Scholes delta via `_get_live_sigma` — to drive end-to-end, same
+established convention as `test_gate_consolidation.py`). Full suite: 1227 passed, 3
+skipped, 0 failed. `verify_invariants.py`: 58 passed, 2 warnings (pre-existing), 0 failed.

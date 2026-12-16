@@ -6516,6 +6516,12 @@ class LiveTradingEngine:
                 min_dte    = getattr(ic_strategy, "min_dte",            7)   if ic_strategy else 7
                 profit_pct = getattr(ic_strategy, "profit_close_pct",  0.25) if ic_strategy else 0.25
                 sl_mult    = getattr(ic_strategy, "stop_loss_multiple", 2.0)  if ic_strategy else 2.0
+                # Asymmetric put-wing risk control (2026-12-16, data-driven) -- see
+                # IronCondorStrategy.initialize()'s put_stop_loss_multiple/
+                # put_delta_breach_threshold docstring for the full PUT-vs-CALL wing
+                # loss-severity evidence. Falls back to the symmetric sl_mult/0.40 if
+                # the attribute is missing (e.g. an older strategy instance/test double).
+                put_sl_mult = getattr(ic_strategy, "put_stop_loss_multiple", sl_mult) if ic_strategy else sl_mult
 
                 # E: VIX spike — tighten condor thresholds dynamically.
                 # If VIX has risen 50%+ from entry, IV expansion inflates option prices
@@ -6552,7 +6558,7 @@ class LiveTradingEngine:
                     elif current_price > c["call_short_strike"]:
                         exit_reason = f"Call breach: Rs{current_price:.2f} > Rs{c['call_short_strike']}"
                 if exit_reason is None:
-                    if cur_ps >= c["put_short_premium"] * sl_mult:
+                    if cur_ps >= c["put_short_premium"] * put_sl_mult:
                         exit_reason = f"Put SL: Rs{c['put_short_premium']:.2f} -> Rs{cur_ps:.2f}"
                     elif cur_cs >= c["call_short_premium"] * sl_mult:
                         exit_reason = f"Call SL: Rs{c['call_short_premium']:.2f} -> Rs{cur_cs:.2f}"
@@ -6618,10 +6624,15 @@ class LiveTradingEngine:
                             # exit rules for this condor continue to run either way.
                             logger.warning(f"Regime-shift exit check failed for condor on {underlying}: {exc}")
 
-                # Delta-based exit — if either short leg delta exceeds 0.40, that wing is in danger.
-                # Fixed 2026-08-28 (metrics-calculation audit): same live-IV-over-ATR-proxy
-                # fix as _check_spread_exits()'s delta check -- see its comment for the
-                # full reasoning.
+                # Delta-based exit — if either short leg delta exceeds its breach
+                # threshold, that wing is in danger. Fixed 2026-08-28 (metrics-calculation
+                # audit): same live-IV-over-ATR-proxy fix as _check_spread_exits()'s delta
+                # check -- see its comment for the full reasoning.
+                # Asymmetric put threshold (2026-12-16) -- see put_delta_breach_threshold's
+                # docstring in IronCondorStrategy.initialize(); call side stays at 0.40.
+                _put_delta_threshold = (
+                    getattr(ic_strategy, "put_delta_breach_threshold", 0.40) if ic_strategy else 0.40
+                )
                 if exit_reason is None and current_price > 0:
                     try:
                         from src.market_data.option_chain import atr_to_annualised_vol, bs_delta
@@ -6632,9 +6643,9 @@ class LiveTradingEngine:
                             _T_c   = max(dte, 1) / 365.0
                             _ps_d  = bs_delta(current_price, c["put_short_strike"],  _T_c, _sig_c, "PE")
                             _cs_d  = bs_delta(current_price, c["call_short_strike"], _T_c, _sig_c, "CE")
-                            if _ps_d is not None and abs(_ps_d) > 0.40:
+                            if _ps_d is not None and abs(_ps_d) > _put_delta_threshold:
                                 exit_reason = (
-                                    f"Delta breach: put short δ={_ps_d:.2f} (|δ|>0.40, "
+                                    f"Delta breach: put short δ={_ps_d:.2f} (|δ|>{_put_delta_threshold}, "
                                     f"put strike {c['put_short_strike']} at risk)"
                                 )
                             elif _cs_d is not None and abs(_cs_d) > 0.40:

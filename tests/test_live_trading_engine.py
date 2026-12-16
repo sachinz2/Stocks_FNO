@@ -1968,6 +1968,152 @@ async def test_condor_profit_target_does_not_fire_on_a_net_loss():
     assert "NETLOSS" in fake._active_condors, "position must stay open, not get force-closed on a false profit signal"
 
 
+# ── Asymmetric put-wing risk control (2026-12-16, data-driven): across the
+# full trade history, PUT-wing failures average -Rs8,750/trade vs CALL-wing
+# failures averaging -Rs3,008/trade -- 2.9x worse despite being LESS frequent.
+# put_stop_loss_multiple (1.5x) is tighter than the call wing's unchanged 2.0x
+# (stop_loss_multiple) -- see IronCondorStrategy.initialize()'s docstring. ──
+
+@pytest.mark.asyncio
+async def test_condor_put_wing_stop_loss_is_tighter_than_call_wing():
+    from datetime import timedelta
+    from src.core.utils import now_ist
+    from src.strategies.iron_condor import IronCondorStrategy
+
+    fake = _FakeCondorExitEngine()
+    # put_short_premium 20.0 * 1.6 = 32.0 -- above the put's own 1.5x floor,
+    # but below the call wing's (unchanged) 2.0x floor, proving this is the
+    # put-specific threshold firing, not the old symmetric one.
+    fake.order_manager = _FakeCondorOrderManager({
+        "SBIN26SEP4400PE": 32.0,
+        "SBIN26SEP4300PE": 1.9,
+        "SBIN26SEP4900CE": 15.0,
+        "SBIN26SEP5000CE": 5.9,
+    })
+    ic_strategy = IronCondorStrategy("iron_condor_v1", {})
+    ic_strategy.initialize()
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            "src.live_trading.live_trading_engine.get_near_month_expiry",
+            lambda: now_ist().replace(tzinfo=None) + timedelta(days=25),
+        )
+        _quotes = {
+            "SBIN26SEP4400PE": 32.0, "SBIN26SEP4300PE": 1.9,
+            "SBIN26SEP4900CE": 15.0, "SBIN26SEP5000CE": 5.9,
+        }
+        async def _fake_get_option_quote(contract, kite, redis):
+            return _quotes[contract]
+        mp.setattr("src.market_data.option_chain.get_option_quote", _fake_get_option_quote)
+
+        await LiveTradingEngine._check_condor_exits(
+            fake, active_strategies={"iron_condor_v1": ic_strategy},
+        )
+
+    assert len(fake._closed_journals) == 1, (
+        "put short leg at 1.6x sold price must close the condor under the "
+        "put wing's tighter 1.5x stop, even though 1.6x is below the call "
+        "wing's unchanged 2.0x stop"
+    )
+    _, _, _, exit_reason = fake._closed_journals[0]
+    assert "Put SL" in exit_reason
+
+
+@pytest.mark.asyncio
+async def test_condor_call_wing_stop_loss_is_unchanged_at_1point6x():
+    """Same 1.6x move, but on the CALL wing -- must NOT close, since the
+    call wing's stop_loss_multiple (2.0x) is deliberately left untouched by
+    the put-only tightening above."""
+    from datetime import timedelta
+    from src.core.utils import now_ist
+    from src.strategies.iron_condor import IronCondorStrategy
+
+    fake = _FakeCondorExitEngine()
+    # call_short_premium 18.0 * 1.6 = 28.8 -- would have closed under a
+    # symmetric 1.5x put-style threshold, but must NOT close the call wing.
+    fake.order_manager = _FakeCondorOrderManager({
+        "SBIN26SEP4400PE": 4.5,
+        "SBIN26SEP4300PE": 2.0,
+        "SBIN26SEP4900CE": 28.8,
+        "SBIN26SEP5000CE": 6.0,
+    })
+    ic_strategy = IronCondorStrategy("iron_condor_v1", {})
+    ic_strategy.initialize()
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            "src.live_trading.live_trading_engine.get_near_month_expiry",
+            lambda: now_ist().replace(tzinfo=None) + timedelta(days=25),
+        )
+        _quotes = {
+            "SBIN26SEP4400PE": 4.5, "SBIN26SEP4300PE": 2.0,
+            "SBIN26SEP4900CE": 28.8, "SBIN26SEP5000CE": 6.0,
+        }
+        async def _fake_get_option_quote(contract, kite, redis):
+            return _quotes[contract]
+        mp.setattr("src.market_data.option_chain.get_option_quote", _fake_get_option_quote)
+
+        await LiveTradingEngine._check_condor_exits(
+            fake, active_strategies={"iron_condor_v1": ic_strategy},
+        )
+
+    assert len(fake._closed_journals) == 0, (
+        "call short leg at 1.6x sold price must NOT close the condor -- "
+        "the call wing's stop stays at the unchanged 2.0x multiple"
+    )
+    assert "SBIN" in fake._active_condors
+
+
+@pytest.mark.asyncio
+async def test_condor_exit_falls_back_to_symmetric_stop_when_no_strategy_passed():
+    """active_strategies={} (no IronCondorStrategy instance resolvable) must
+    fall back to the plain symmetric 2.0x on BOTH wings -- same as every
+    pre-existing test above that passes active_strategies={}. A put move to
+    1.6x alone must NOT close under this fallback."""
+    from datetime import timedelta
+    from src.core.utils import now_ist
+
+    fake = _FakeCondorExitEngine()
+    fake.order_manager = _FakeCondorOrderManager({
+        "SBIN26SEP4400PE": 32.0,
+        "SBIN26SEP4300PE": 1.9,
+        "SBIN26SEP4900CE": 15.0,
+        "SBIN26SEP5000CE": 5.9,
+    })
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            "src.live_trading.live_trading_engine.get_near_month_expiry",
+            lambda: now_ist().replace(tzinfo=None) + timedelta(days=25),
+        )
+        _quotes = {
+            "SBIN26SEP4400PE": 32.0, "SBIN26SEP4300PE": 1.9,
+            "SBIN26SEP4900CE": 15.0, "SBIN26SEP5000CE": 5.9,
+        }
+        async def _fake_get_option_quote(contract, kite, redis):
+            return _quotes[contract]
+        mp.setattr("src.market_data.option_chain.get_option_quote", _fake_get_option_quote)
+
+        await LiveTradingEngine._check_condor_exits(fake, active_strategies={})
+
+    assert len(fake._closed_journals) == 0
+    assert "SBIN" in fake._active_condors
+
+
+def test_condor_delta_breach_put_threshold_is_tighter_than_call():
+    """Delta-breach counterpart of the stop-loss asymmetry above -- too deep
+    a precondition chain (real BS delta via _get_live_sigma) to drive
+    end-to-end, same established convention as test_gate_consolidation.py."""
+    src = inspect.getsource(LiveTradingEngine._check_condor_exits)
+    idx = src.index("_put_delta_threshold = (")
+    assert "put_delta_breach_threshold" in src[idx: idx + 150]
+    # Put side compares against the strategy-configurable threshold...
+    put_idx = src.index("abs(_ps_d) > _put_delta_threshold")
+    assert put_idx > idx
+    # ...call side stays hardcoded at the original 0.40.
+    assert "abs(_cs_d) > 0.40" in src
+
+
 # ── Entry-side counterpart of the same fill-vs-quote bug (2026-08-13) ────────
 #
 # The exit-side fix above (test_spread_exit_pnl_uses_real_fill_not_quote /

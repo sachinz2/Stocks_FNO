@@ -20,8 +20,12 @@ Max loss:   wider of the two wing spreads minus net credit (capped, defined).
 Exit triggers (managed by engine's _check_condor_exits):
   1. DTE < 7                        — close before gamma risk explodes near expiry
   2. Underlying breaches short put OR short call strike  — stop immediately
-  3. Either short leg rises to 2× sold price             — stop loss on that wing
+  3. Short leg rises to a multiple of sold price          — stop loss on that wing
+     (call: 2x: put: 1.5x -- see put_stop_loss_multiple, PUT wing failures cost
+     2.9x more per trade than CALL wing failures historically, so it's cut earlier)
   4. Either short leg decays to 25% of sold price         — lock in profit, close entire condor
+  5. Short leg delta exceeds a threshold (call: 0.40, put: 0.35 -- see
+     put_delta_breach_threshold, same asymmetric-risk rationale as #3)
 """
 import logging
 from typing import Any, Dict, Optional
@@ -47,6 +51,19 @@ class IronCondorStrategy(StrategyBase):
         self.profit_close_pct = self.parameters.get("profit_close_pct", 0.25)
         # Stop loss: close if either short leg rises to this multiple of sold price
         self.stop_loss_multiple = self.parameters.get("stop_loss_multiple", 2.0)
+        # Asymmetric put-wing risk control (2026-12-16, data-driven): across the full
+        # trade history, PUT-wing failures ("wing_failed": "PUT") average -Rs8,750/trade
+        # vs CALL-wing failures averaging -Rs3,008/trade -- 2.9x worse despite being LESS
+        # frequent (7 vs 13). Strike selection is confirmed symmetric (same delta targets
+        # both sides), and the market's own market_direction has sat persistently BEARISH
+        # for weeks (see the entry-time direction filter above) -- when this market
+        # actually drops, the put wing is the one that blows through, hard. Tighter put
+        # stop/delta thresholds cut that wing earlier, before it compounds as badly as the
+        # call wing's symmetric 2.0x/0.40 ever lets it. Call wing thresholds (sl_mult/0.40
+        # in the engine's condor-exit loop) are UNCHANGED -- this is a put-only tightening,
+        # not a general de-risking.
+        self.put_stop_loss_multiple = self.parameters.get("put_stop_loss_multiple", 1.5)
+        self.put_delta_breach_threshold = self.parameters.get("put_delta_breach_threshold", 0.35)
         # Days before expiry to force-close (gamma risk)
         self.min_dte = self.parameters.get("min_dte", 7)
 
@@ -65,7 +82,8 @@ class IronCondorStrategy(StrategyBase):
             # describes what actually determines the strikes.
             f"strike_selection=delta-targeted (short~0.20/0.10 delta) | "
             f"profit_target={int((1 - self.profit_close_pct) * 100)}% | "
-            f"SL={self.stop_loss_multiple}x | min_DTE={self.min_dte}"
+            f"SL=call:{self.stop_loss_multiple}x/put:{self.put_stop_loss_multiple}x | "
+            f"delta_breach=call:0.40/put:{self.put_delta_breach_threshold} | min_DTE={self.min_dte}"
         )
 
     def generate_signal(self, data: Dict[str, Any]) -> str:
